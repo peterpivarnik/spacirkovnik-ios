@@ -40,15 +40,16 @@ ng_hook_stopa() {
   [ -n "$ts" ] || ts=$(date +%Y-%m-%dT%H:%M:%S%z 2>/dev/null)
   printf '{"ts":"%s","projekt":"%s","hook":"%s","verzia":"%s"%s}\n' \
     "$ts" "$proj" "$nazov" "$ver" "${blok:+,\"blok\":\"$blok\"}" >> "$f" 2>/dev/null || true
-  # 30. 9.: strážca otázok pridáva riadok pri každom konci ťahu — hranica 4000/3000, aby kontrola háčikov (okno 2 dni)
-  # nevidela orezané štarty sedení ako chýbajúcu stopu (u PS až ~960 riadkov za deň)
+  # 30. 9.: strážca otázok pridáva riadok pri každom konci ťahu — hranica musí držať viac než okno kontroly háčikov (2 dni),
+  # aby orezané štarty sedení nevyzerali ako chýbajúca stopa. 3. 12. 2026 z 4000/3000 na 10000/8000: u PS 1. 12. 1019
+  # a 2. 12. 2010 riadkov za deň, takže 3000 riadkov držalo len ~36 h (falošné „bez stopy“ od 2. 12.); 8000 drží ~4 dni
   local n; n=$(wc -l < "$f" 2>/dev/null || echo 0)
   # orez len pod zámkom a cez vlastný dočasný súbor: dva háčiky tej istej udalosti (SessionStart; od strážcu otázok aj Stop)
   # prekročia hranicu naraz a spoločné "$f.tmp" súbor stopy vyprázdnilo (skúška 30. 9.: 5 z 200 súbežných orezov = 0 riadkov)
-  if [ "$n" -gt 4000 ] && command -v flock >/dev/null 2>&1; then
+  if [ "$n" -gt 10000 ] && command -v flock >/dev/null 2>&1; then
     ( flock -n 9 || exit 0
       n=$(wc -l < "$f" 2>/dev/null || echo 0)
-      [ "$n" -gt 4000 ] && tail -n 3000 "$f" > "$f.tmp.$$" && mv "$f.tmp.$$" "$f"
+      [ "$n" -gt 10000 ] && tail -n 8000 "$f" > "$f.tmp.$$" && mv "$f.tmp.$$" "$f"
       rm -f "$f.tmp.$$" ) 9>>"$f.zamok" 2>/dev/null || true
   fi
 }

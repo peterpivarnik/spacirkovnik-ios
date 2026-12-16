@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# PreToolUse (Read) — pri otvorení starého súboru (D/L/Q/J) povie partnerovi, ktoré záznamy ho citujú a kde hľadať ďalej
+# PreToolUse (Read aj Bash; Bash od 26. 11. 2026, nález AIG-P261126-d3f542) — pri otvorení starého súboru (D/L/Q/J) povie partnerovi, ktoré záznamy ho citujú a kde hľadať ďalej
 # (B16, 2. 10. 2026; R85, R87, R99; posúdenie plnej podoby, časť 2, Ch5). Logika je v ng-poruke-naraz.py.
-# Rýchla cesta: čo nie je cesta do map/{decisions,learnings,questions,journal}/, skončí hneď bez pythonu (Read je
-# najčastejší nástroj). Nič nezastaví, nikdy nevráti chybu: zaseknutý háčik u kolegu = návrat celej verzie stroja
+# Rýchla cesta: čo nie je cesta do map/{decisions,learnings,questions,journal}/, skončí hneď bez pythonu (Read a Bash sú
+# najčastejšie nástroje; bez úvodnej lomky, lebo príkaz v termináli píše cestu aj relatívne „map/decisions/…“). Nič nezastaví, nikdy nevráti chybu: zaseknutý háčik u kolegu = návrat celej verzie stroja
 # (ng-navrat-pri-skode.py), preto timeout 2 s a vždy kód 0. Pieskovisko: NG_STROJ (koreň stroja), NG_HOOK_STOPY (stopa).
 set -u
 export PYTHONDONTWRITEBYTECODE=1
 VSTUP=""; [ -t 0 ] || VSTUP=$(timeout 1 cat 2>/dev/null || true)
 case "$VSTUP" in
-  *'/map/decisions/'*|*'/map/learnings/'*|*'/map/questions/'*|*'/map/journal/'*) ;;
+  *'map/decisions/'*|*'map/learnings/'*|*'map/questions/'*|*'map/journal/'*) ;;
   *) exit 0 ;;
 esac
 STROJ="${NG_STROJ:-/opt/aigrip-ng}"; [ -d "$STROJ/scripts" ] || STROJ=/home/pstrocka/projects/aigrip/.aigrip

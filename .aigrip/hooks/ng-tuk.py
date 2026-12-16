@@ -16,6 +16,10 @@ Ten istý modul používajú obe strany, preto sa odtlačok a karta rátajú rov
 send --to … --subject … --body-file … [--cc …] [--bcc …] [--attach …]… [--bez-podpisu]` — nástroj na presnej ceste a
 s presným odtlačkom obsahu, všetky slová doslovné (žiadne $, `, ;, |, &, <, >, zátvorky, nový riadok), voľby celé
 (skratky argparse nie). Čokoľvek iné ostáva na napísané slovo — aj vlastný kód partnera.
+Od 24. 11. 2026 (PS „4.2136 (a)“, AMP-R261124-a32be4) aj hotový koncept zo schránky: `python3 -I
+~/.config/aigrip/graph_mail_karta.py send-draft|kos --snimka <súbor>` — odoslanie presne toho konceptu (aj odpovede vo
+vlákne) a presun konceptu do Odstránených. Karta ukáže snímku konceptu; nástroj s pevným odtlačkom pred krokom prečíta
+koncept zo schránky znova a pri akejkoľvek odchýlke neurobí nič, a pri odpovedi overí, že citovaná história je pôvodný mail.
 
 Odtlačok = sha256 z: verzie, id sedenia, priečinka, nástroja a jeho odtlačku, všetkých volieb a odtlačku obsahu textu
 a každej prílohy. Keď partner po karte zmení text alebo prílohu, odtlačok nesedí a ťuk neplatí.
@@ -27,6 +31,7 @@ služba ťukov podľa svojich hodín).
 """
 import hashlib
 import html
+import html.parser
 import json
 import os
 import re
@@ -49,7 +54,15 @@ NASTROJE = {
         }),
         'akcie': {'send'},
     },
+    'graph_mail_karta': {
+        'cesta': '.config/aigrip/graph_mail_karta.py',
+        'odtlacky': frozenset({
+            '2524e9b78939d1a350a5797eca2af646b2c55255aa9ce3e3ca167ec09a6acf3a',   # 24. 11. 2026 (4.2136 a)
+        }),
+        'akcie': {'send-draft', 'kos'},
+    },
 }
+MAX_ADRESATOV = 60
 # 20. 11. 2026 (STAVBA 4.1494 a, PS: „4.1494: (a)“ — koncept poistka-a-hlasovy-asistent časť 10 bod 3; mení 4.1172 b):
 # karta aj na POMENOVANÉ NASADENIE NA SERVER — skript na presnej ceste v domove človeka, spustený doslovne
 # `bash <skript> --naostro` (nič pred ním, nič za ním). Odtlačok viaže obsah skriptu aj každého súboru, ktorý nasadenie
@@ -164,6 +177,8 @@ def rozober(prikaz, cwd, domov):
         return None, 'nástroj sa zmenil (odtlačok nesedí) — karta by ho nemusela opísať celý'
     if k + 1 >= len(slova) or slova[k + 1] not in NASTROJE[nastroj]['akcie']:
         return None, 'podpríkaz nie je na kartu'
+    if nastroj == 'graph_mail_karta':
+        return _rozober_koncept(slova, k, nastroj, h, cwd, domov)
     krok = {'nastroj': nastroj, 'nastroj_odtlacok': h, 'akcia': slova[k + 1], 'to': '', 'subject': '',
             'body_file': '', 'cc': '', 'bcc': '', 'attach': [], 'bez_podpisu': False}
     j = k + 2
@@ -200,6 +215,148 @@ def rozober(prikaz, cwd, domov):
     krok['body_file'] = _abs(krok['body_file'])
     krok['attach'] = [_abs(p) for p in krok['attach']]
     return krok, ''
+
+
+def _rozober_koncept(slova, k, nastroj, h, cwd, domov):
+    """`python3 -I <nástroj> send-draft|kos --snimka <súbor>` → krok alebo (None, dôvod). Nič iné za ním ani pred ním."""
+    if k != 2 or slova[1] != '-I' or not INTERPRETER.match(slova[0]):
+        return None, 'koncept na kartu je len v tvare „python3 -I <nástroj> …“'
+    if len(slova) == 6 and slova[4] == '--snimka':
+        p = slova[5]
+    elif len(slova) == 5 and slova[4].startswith('--snimka='):
+        p = slova[4][len('--snimka='):]
+    else:
+        return None, 'koncept na kartu má len --snimka'
+    p = os.path.join(domov, p[2:]) if p.startswith('~/') else p
+    p = os.path.normpath(p if p.startswith('/') else os.path.join(cwd, p))
+    return {'druh': 'koncept' if slova[3] == 'send-draft' else 'presun', 'nastroj': nastroj, 'nastroj_odtlacok': h,
+            'akcia': slova[3], 'snimka': p}, ''
+
+
+# tie isté funkcie ako v graph_mail_karta.py a graph_koncept_snimka.py (skúška stráži zhodu): čo je nový text, čo citovaná
+# história a čo by karta neukázala (obsah len pre Outlook, vzdialený obrázok, vložený prvok)
+# vzdialené obrázky, ktoré smú byť v novom texte: podpis firmy z jej webu (obsah tam partner sám nezmení)
+OBRAZKY_FIRMY = ('https://aspecta.sk/wp-content/uploads/', 'https://www.aspecta.sk/wp-content/uploads/')
+HISTORIA = re.compile(r'<div[^>]*\bid="?(?:x_)*(?:appendonsend|divRplyFwdMsg)"?[^>]*>|<hr[^>]*\bwidth:\s*98%[^>]*>', re.I)
+
+
+def text_z_html(t):
+    """Čo je v tele viditeľné ako text. Z hlavičky dokumentu sa vynechá len skript, štýl a názov — iný text v nej mailový
+    program ukáže."""
+    t = re.sub(r'(?is)<(script|style|title)\b.*?</\1>|<!--.*?-->', '', t)
+    t = re.sub(r'(?i)<br\s*/?>|</p>|</div>|</tr>|</li>|</h[1-6]>', '\n', t)
+    t = html.unescape(re.sub(r'<[^>]+>', '', t)).replace('\xa0', ' ').replace('\u200b', '')
+    return re.sub(r'\n{3,}', '\n\n', re.sub(r'[ \t]+', ' ', t)).strip()
+
+
+def rozdel_html(snimka):
+    """(html nového textu, html citovanej histórie) — história sa začína pri prvej značke Outlooku, len pri odpovedi."""
+    t = snimka.get('telo', '')
+    m = HISTORIA.search(t) if snimka.get('typ') == 'html' and snimka.get('odpoved_na') else None
+    return (t[:m.start()], t[m.start():]) if m else (t, '')
+
+
+def rozdel(snimka):
+    """(nový text, citovaná história) ako text."""
+    a, b = rozdel_html(snimka)
+    return (text_z_html(a), text_z_html(b)) if snimka.get('typ') == 'html' else (a.strip(), '')
+
+
+class Prvky(html.parser.HTMLParser):
+    """Čo v tele nie je text, ale príjemca to uvidí alebo na to klikne: odkazy, vzdialené obrázky, obsah pre Outlook, vložené prvky."""
+    ZAKAZANE = {'object', 'embed', 'iframe', 'frame', 'svg', 'math', 'form', 'input', 'button', 'video', 'audio', 'link', 'base', 'canvas',
+                'template', 'area', 'map'}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.odkazy, self.obrazky, self.skryte, self.prvky, self.styl = set(), set(), set(), set(), False
+
+    def handle_starttag(self, tag, attrs):
+        a = {k: (v or '').strip() for k, v in attrs}
+        self.styl = tag == 'style'
+        if tag in self.ZAKAZANE:
+            self.prvky.add(tag)
+        if a.get('href'):
+            self.odkazy.add(a['href'])
+        for k in ('src', 'background', 'srcset', 'poster'):
+            if a.get(k) and not a[k].lower().startswith('cid:'):
+                self.obrazky.add(a[k])
+        if re.search(r'url\s*\(', a.get('style', ''), re.I):
+            self.obrazky.add(re.sub(r'\s+', '', a['style']))
+
+    def handle_endtag(self, tag):
+        if tag == 'style':
+            self.styl = False
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+
+    def handle_data(self, d):
+        if self.styl and re.search(r'content\s*:|url\s*\(|@import', d, re.I):
+            self.skryte.add('štýl s obsahom')
+
+    def handle_comment(self, d):
+        if '[' in d or re.search(r'mso|endif', d, re.I):
+            self.skryte.add(re.sub(r'\s+', ' ', d).strip())
+
+    def unknown_decl(self, d):
+        self.skryte.add(re.sub(r'\s+', ' ', d).strip())
+
+    def handle_pi(self, d):
+        self.skryte.add(re.sub(r'\s+', ' ', d).strip())
+
+
+def prvky(t):
+    p = Prvky()
+    p.feed(t)
+    p.close()
+    return p
+
+
+def neviditelne(t):
+    """Prečo sa nový text nedá na karte ukázať celý ('' = dá): obsah len pre Outlook, vzdialený obrázok, vložený prvok."""
+    p = prvky(t)
+    if p.skryte:
+        return 'v texte je obsah, ktorý ukáže len niektorý mailový program'
+    if [o for o in p.obrazky if not o.startswith(OBRAZKY_FIRMY)]:
+        return 'v texte je vzdialený obrázok mimo webu firmy'
+    if p.prvky:
+        return 'v texte je vložený prvok (%s)' % ', '.join(sorted(p.prvky))
+    return ''
+
+
+def _snimka(b):
+    """Obsah snímky → dict, alebo OSError (karta nevznikne). Len tvar, aký píše graph_koncept_snimka.py."""
+    try:
+        s = json.loads(b.decode('utf-8'))
+    except (ValueError, UnicodeDecodeError):
+        raise OSError('snímka sa nedá prečítať')
+    if not isinstance(s, dict) or s.get('v') != 1:
+        raise OSError('snímka má neznámy tvar')
+    for kl in ('id', 'predmet', 'typ', 'telo'):
+        if not isinstance(s.get(kl), str):
+            raise OSError('snímka má neznámy tvar')
+    for kl in ('komu', 'kopia', 'skryta'):
+        if not isinstance(s.get(kl), list) or not all(isinstance(a, str) for a in s[kl]):
+            raise OSError('snímka má neznámy tvar')
+    if len(s['komu']) + len(s['kopia']) + len(s['skryta']) > MAX_ADRESATOV or not s['komu']:
+        raise OSError('snímka je bez adresáta alebo ich má priveľa')
+    if not isinstance(s.get('prilohy'), list) or not all(
+            isinstance(p, dict) and isinstance(p.get('meno'), str) and isinstance(p.get('velkost'), int) for p in s['prilohy']):
+        raise OSError('snímka má neznámy tvar príloh')
+    if not (s.get('odpoved_na') is None or isinstance(s['odpoved_na'], str)):
+        raise OSError('snímka má neznámy tvar')
+    pv = s.get('povodny')
+    if pv is not None and not (isinstance(pv, dict) and all(isinstance(pv.get(k), str) for k in ('od', 'od_meno', 'kedy', 'predmet'))
+                               and isinstance(pv.get('ucastnici'), list) and all(isinstance(a, str) for a in pv['ucastnici'])):
+        raise OSError('snímka má neznámy tvar')
+    if s['typ'] == 'html':
+        preco = neviditelne(rozdel_html(s)[0])
+        if preco:
+            raise OSError(preco)
+    if rozdel(s)[1] and pv is None:
+        raise OSError('pôvodný mail vlákna sa v schránke nenašiel')
+    return s
 
 
 def _rozober_nasadenie(slova, cwd, domov):
@@ -267,6 +424,12 @@ def odtlacok(krok, stopa_id, cwd, uid=None, domov=None):
                   'viazane': [[p, hashlib.sha256(b).hexdigest()] for p, b in viazane]}
         h = hashlib.sha256(json.dumps(zaklad, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
         return h, {'skript': skript, 'viazane': viazane}
+    if krok.get('druh') in ('koncept', 'presun'):
+        b = _obsah(krok['snimka'], uid, domov)
+        zaklad = {'v': VERZIA, 'stopa': stopa_id, 'cwd': cwd, 'krok': {k: v for k, v in krok.items()},
+                  'snimka': hashlib.sha256(b).hexdigest()}
+        h = hashlib.sha256(json.dumps(zaklad, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
+        return h, {'snimka': _snimka(b)}
     text = _obsah(krok['body_file'], uid, domov)
     prilohy = [(os.path.basename(p), _obsah(p, uid, domov)) for p in krok['attach']]
     zaklad = {'v': VERZIA, 'stopa': stopa_id, 'cwd': cwd,
@@ -281,6 +444,18 @@ def _adresy(s):
     return [a.strip() for a in (s or '').split(',') if a.strip()]
 
 
+def mimo_firmy(adresy):
+    """Adresy, ktorých doména nie je firemná ani jej poddoména. 3. 12. 2026 (hlásenie druhého správcu „Tri chyby
+    v stráži“, spätná skúška 4.2357): koniec domény sa porovnával bez bodky, takže „evilaspecta.sk“ prešla ako firemná
+    a karta poistky pri nej nepovedala „mimo firmy“."""
+    von = []
+    for a in adresy:
+        d = a.lower().rsplit('@', 1)[-1].strip().strip('<>').rstrip('.')
+        if not (d in FIRMA or d.endswith(tuple('.' + f for f in FIRMA))):
+            von.append(a)
+    return von
+
+
 def karta(krok, obsahy):
     if krok.get('druh') == 'nasadenie':
         n = NASADENIA[krok['nasadenie']]
@@ -290,6 +465,20 @@ def karta(krok, obsahy):
                 'subory': [{'meno': os.path.relpath(p, os.path.dirname(krok['cesta'])), 'velkost': len(b)}
                            for p, b in obsahy['viazane']],
                 'komu': [], 'kopia': [], 'skryta': [], 'prilohy': [], 'mimo_firmy': [], 'nevratne': True}
+    if krok.get('druh') in ('koncept', 'presun'):
+        s = obsahy['snimka']
+        nova, hist = rozdel(s)
+        vsetci = s['komu'] + s['kopia'] + s['skryta']
+        pv = s['povodny'] if hist else None
+        return {'druh': krok['druh'], 'nastroj': 'graph_mail_karta ' + krok['akcia'], 'komu': s['komu'], 'kopia': s['kopia'],
+                'skryta': s['skryta'], 'predmet': s['predmet'], 'text': nova, 'historia': hist, 'podpis': False,
+                'povodny': {k: pv[k] for k in ('od', 'od_meno', 'kedy', 'predmet')} if pv else None,
+                'novi': [a for a in vsetci if a not in pv['ucastnici']] if pv else [],
+                'odkazy': sorted(o for o in prvky(rozdel_html(s)[0]).odkazy) if s['typ'] == 'html' else [],
+                'prilohy': [{'meno': p['meno'], 'velkost': p['velkost']} for p in s['prilohy'] if not p.get('vlozena')],
+                'obrazky': [p['meno'] for p in s['prilohy'] if p.get('vlozena')],
+                'mimo_firmy': mimo_firmy(vsetci),
+                'nevratne': krok['druh'] == 'koncept'}
     t = obsahy['text'].decode('utf-8', 'replace')
     if re.search(r'<(html|body|div|p|br|table)\b', t, re.I):
         t = re.sub(r'(?is)<(script|style)\b.*?</\1>', '', t)
@@ -302,7 +491,7 @@ def karta(krok, obsahy):
             'skryta': _adresy(krok['bcc']), 'predmet': krok['subject'], 'text': t,
             'podpis': not krok['bez_podpisu'],
             'prilohy': [{'meno': m, 'velkost': len(b)} for m, b in obsahy['prilohy']],
-            'mimo_firmy': [a for a in vsetci if not a.lower().rsplit('@', 1)[-1].endswith(FIRMA)],
+            'mimo_firmy': mimo_firmy(vsetci),
             'nevratne': True}
 
 

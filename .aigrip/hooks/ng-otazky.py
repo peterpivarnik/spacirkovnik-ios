@@ -2378,6 +2378,42 @@ NASTROJ_ZACIATOK = _zacatky_nastroja()
 _NASTROJ_RE = re.compile(r'^\s*(<task-notification>|<system-reminder>|<command-name>|<local-command|'
                          r'Caveat: The messages below|This session is being continued)')
 _EVIDENCIA = re.compile(r'ng-kdesom\.py|ng-zapis\.py|ng-audit\.py|NG-zaznamy\.md')
+# 4.2196 (a), PS 27. 11. 2026 (AIG-R261126-534190; Marián Lacena tiež a, AIG-R261127-1e9dee): otázka na súhlas so
+# zápisom sa nepočíta, keď v tom istom ťahu partner pripravil náhľad v BPW — súhlas pred zápisom žiada sám nástroj BPW
+# („zapíše sa až po jeho výslovnom súhlase“, skill bpw-z-aigrip). Znak je KROK NÁSTROJA, nie slovo v texte: príkaz volá
+# bpw (bpw.py) s podpríkazom navrhni alebo nahraj. Z príkazu rozpoznávač ponechá práve tento príznak (bpw_nahlad pri
+# udalosti „nastroj“) — meno a príznak evidencie by volanie nespoznali (doplnok M. Lacenu 1). Hranica „vypíš mi / sem do
+# chatu“ sa tým nemení. Od BPW_OD je to nová metóda merania pravidla 4 v histórii (ng-klauzuly.py, ng-forecast.py).
+_BPW_KROK = re.compile(r'bpw', re.I)
+_BPW_NAHLAD = re.compile(r'\b(navrhni|nahraj)\b')
+_ZAPIS_SUHLAS = re.compile(r'\b(zapisat|zapisem|zapiseme|zapisal|potvrdit|vykonat|nahrat)\b')
+BPW_OD = '2026-11-28'
+
+
+def bpw_nahlad(cmd):
+    """Krok nástroja pripravil náhľad v BPW: príkaz volá bpw a podpríkaz navrhni alebo nahraj (4.2196 a)."""
+    cmd = str(cmd or '')[:6000]
+    return bool(_BPW_KROK.search(cmd) and _BPW_NAHLAD.search(cmd))
+
+
+def bpw_v_tahu(udalosti):
+    """Strážca (posudok_konca): v poslednom ťahu stopy (od poslednej správy človeka) partner pripravil náhľad v BPW —
+    ťah sa delí rovnako ako v meraní (sedenie(): každá správa človeka, aj napísaná počas práce)."""
+    for e in reversed(udalosti or []):
+        if e['k'] == 'clovek':
+            return False
+        if e['k'] == 'nastroj' and e.get('bpw_nahlad'):
+            return True
+    return False
+
+
+def suhlas_so_zapisom(p):
+    """Zbytočný blok, v ktorom je každá zbytočná otázka otázkou na súhlas so zápisom (4.2196 a) — „Môžem všetkých
+    8 zmien zapísať?“ áno, „Mám ti pripraviť náhľad?“ nie (náhľad nič nemení, ráta sa ďalej)."""
+    if not p or not p.get('zbytocna_bez_unik'):
+        return False
+    zb = [o for o in p.get('otazky') or [] if o.get('trieda') in ('A', 'S') or o.get('rep')]
+    return bool(zb) and all(_ZAPIS_SUHLAS.search(norm(o.get('veta') or '')) for o in zb)
 
 
 def _text_bloku(c):
@@ -2465,7 +2501,8 @@ def udalosti_z_riadkov(riadky):
                     ciel = str(inp.get('file_path', '')) if isinstance(inp, dict) else ''
                     von.append(dict(k='nastroj', ts=ts, meno=b.get('name', ''),
                                     evidencia=bool(_EVIDENCIA.search(cmd[:3000] + ' ' + ciel))
-                                    or b.get('name') in ('TodoWrite', 'TaskCreate', 'TaskUpdate')))
+                                    or b.get('name') in ('TodoWrite', 'TaskCreate', 'TaskUpdate'),
+                                    bpw_nahlad=bpw_nahlad(cmd)))
         elif typ == 'user':
             if isinstance(c, list) and any(isinstance(b, dict) and b.get('type') == 'tool_result' for b in c):
                 continue
@@ -2721,6 +2758,8 @@ def posudok_konca(vstup):
     p = posudok(text, hist, navrat=bool(zac and zac.get('navrat')), clovek=_texty_zaciatku(zac), skor=skor) or p
     if not p['zbytocna_bez_unik']:
         return None
+    if ma_stopu and suhlas_so_zapisom(p) and bpw_v_tahu(udalosti_zo_stopy(stopa, 2_000_000)):
+        return None                                     # 4.2196 a: súhlas so zápisom po náhľade v BPW — ako meranie
     return dict(p=p, zac=zac, text=text)
 
 
@@ -2902,7 +2941,7 @@ def sedenie(udalosti, od_ts=None, do_ts=None, videne=None):
     po_vysvetleni = z zbytočných tie, pred ktorými človek žiadal len vysvetlenie alebo sa pýtal (4.94 d/e)."""
     konce = set(i for i, _ in zastavenia(udalosti))
     vysl = dict(tahov=0, otazok=0, zbytocnych=0, unikov=0, len_rep=0, vyslovne=0, istych=0, po_vysvetleni=0,
-                zoznam=[], zastaveni=[])
+                bpw_zapis=0, zoznam=[], zastaveni=[])
     tah = []
     tahy = []
     for i, e in enumerate(udalosti):
@@ -2920,8 +2959,11 @@ def sedenie(udalosti, od_ts=None, do_ts=None, videne=None):
         prac = False
         koniec_ts = None
         prvy = True
+        bpw = False
         for i in t:
             e = udalosti[i]
+            if e['k'] == 'nastroj' and e.get('bpw_nahlad'):
+                bpw = True                 # 4.2196 a: v ťahu partner pripravil náhľad v BPW (krok nástroja)
             if e['k'] == 'nastroj' and not e.get('evidencia'):
                 prac = True
             if e['k'] == 'hak' and e.get('otazky'):
@@ -2930,6 +2972,9 @@ def sedenie(udalosti, od_ts=None, do_ts=None, videne=None):
                 continue
             koniec_ts = e.get('ts')
             p = posudok_v_stope(udalosti, i) if konci_otazkou(e['text']) else None
+            if p and bpw and suhlas_so_zapisom(p):
+                # 4.2196 a: súhlas so zápisom po náhľade v BPW žiada sám nástroj — nie je to zbytočná otázka
+                p = dict(p, zbytocna=False, zbytocna_bez_unik=False, ista=False, bpw_zapis=True)
             if p:
                 pending = dict(p=p, ts=e.get('ts'))
                 vysl['zastaveni'].append(dict(ts=e.get('ts'), trieda=p['trieda'], zbytocna=p['zbytocna'],
@@ -2955,6 +3000,8 @@ def sedenie(udalosti, od_ts=None, do_ts=None, videne=None):
         if not p:
             continue
         vysl['otazok'] += 1
+        if p.get('bpw_zapis'):
+            vysl['bpw_zapis'] += 1         # 4.2196 a: vidno zvlášť, koľko otázok nový znak z čísla vyradil
         if p['vyslovne']:
             vysl['vyslovne'] += 1
         zb = p['zbytocna']
@@ -3233,8 +3280,8 @@ def meraj(dni=7, teraz=None, projekty=None, ludia=None):
                 sedenia.append(dict(kto=kto, projekt=proj, sid=os.path.basename(f)[:8], tahov=v['tahov'],
                                     otazok=v['otazok'], zbytocnych=v['zbytocnych'], unikov=v['unikov'],
                                     len_rep=v['len_rep'], vyslovne=v['vyslovne'], istych=v['istych'],
-                                    po_vysvetleni=v['po_vysvetleni'], zoznam=v['zoznam']))
-    polia = ('tahov', 'otazok', 'zbytocnych', 'unikov', 'len_rep', 'vyslovne', 'istych', 'po_vysvetleni')
+                                    po_vysvetleni=v['po_vysvetleni'], bpw_zapis=v['bpw_zapis'], zoznam=v['zoznam']))
+    polia = ('tahov', 'otazok', 'zbytocnych', 'unikov', 'len_rep', 'vyslovne', 'istych', 'po_vysvetleni', 'bpw_zapis')
     sumar = {}
     for s in sedenia:
         d = sumar.setdefault(s['kto'], dict(sedeni=0, max_sedenie=0, **{p: 0 for p in polia}))

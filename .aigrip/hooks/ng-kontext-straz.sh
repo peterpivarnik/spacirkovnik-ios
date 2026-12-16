@@ -2,7 +2,8 @@
 # PreToolUse hook balíka NG — pravidlo 2 „vyhľadaj kontext pred konaním“ (zamknuté 21. 9.; kus FX, 23. 9.; oprava J2O, 24. 9.).
 # Znenie: „Než partner v projekte prvý raz niečo zapíše alebo zmení, prečíta si, čo o veci už platí: zápisník projektu
 # a pohľad ‚kde stojíme‘.“ Pri PRVOM zápise alebo zmene v projekte v sedení, keď partner ešte nečítal zápisník ani pohľad,
-# zápis RAZ zastaví s prosbou prečítať. Potom v sedení mlčí (značka v /tmp).
+# zápis zastaví s prosbou prečítať; zastaví aj ďalšie zápisy do 15 s po tom zastavení, kým partner nečítal (tá istá
+# dávka volaní, 29. 11.). Potom v sedení mlčí (značka v /tmp: „zastavené <čas>“, potom „hotové“).
 # 24. 9. (J2O): do vtedy kontroloval z Bash len ng-zapis.py — zápisy cez cat >, python, sed -i, cp či curl -o prešli
 # (7 z 11 skutočných prípadov za 18.–22. 9.), zastavil aj ng-zapis.py --help a za čítanie bral hocijakú zmienku zápisníka.
 # Teraz zápis aj čítanie určuje ten istý blok ako meranie J-2 (ng-klauzuly.py ho číta odtiaľto).
@@ -259,9 +260,25 @@ if not sid or not stopa or '/subagents/' in stopa or v.get('agent_id') or not os
 if os.environ.get('CLAUDE_CODE_ENTRYPOINT', '').startswith('sdk'): sys.exit(0)        # beh bez človeka (claude -p)
 if not os.path.exists(os.path.join(PD, 'NG-zaznamy.md')): sys.exit(0)
 znacka = f'/tmp/ng-kontext-{os.getuid()}-{sid}'
-if os.path.exists(znacka): sys.exit(0)
+# 29. 11. 2026 (kus Z261128-f93ea1, sľub v STAVBA 4.2142): do vtedy vznikla značka pri prvom zastavení prázdna a ďalšie
+# volania mlčali — zápisy z tej istej dávky volaní prešli skôr, než partner čítal (AEM 18. 11., aigrip 21. 11.;
+# .aigrip/ng/pravidlo2-citanie-1124.md). Teraz značka nesie čas zastavenia („zastavené <čas>“): ďalší zápis do OKNO_S
+# sekúnd po ňom, keď partner medzitým nečítal, zastaví tým istým dôvodom; neskôr alebo po čítaní pustí a značku prepíše
+# na „hotové“ (odvtedy v sedení mlčí). Prázdna značka zo staršej verzie háčika = „hotové“.
+OKNO_S = 15
+try: stav = open(znacka, encoding='utf-8', errors='ignore').read().strip()
+except OSError: stav = None
+if stav is not None and not stav.startswith('zastavené '): sys.exit(0)
+def _hotove():
+    try: open(znacka, 'w', encoding='utf-8').write('hotové\n')
+    except OSError: pass
 cital, zapis = konanie(nm, ti, v.get('cwd') or PD, PD)
 if not zapis: sys.exit(0)                  # čítanie, /tmp, scratchpad, pamäť, cudzie repo, > v kóde — nie je zápis v projekte
+if stav is not None:
+    import time
+    try: t0 = float(stav.split()[1])
+    except Exception: t0 = 0.0
+    if not 0 <= time.time() - t0 < OKNO_S: _hotove(); sys.exit(0)     # druhý pokus po prestávke už prejde
 citane = cital; bez_cloveka = False; povod = set()
 if not citane:
     with open(stopa, errors='ignore') as f:
@@ -278,8 +295,11 @@ if not citane:
 # claude -p spustený z Bash sedenia vo VS Code dedí CLAUDE_CODE_ENTRYPOINT=claude-vscode aj entrypoint v stope (skúška
 # návratu 20. 9.) — pozná sa podľa toho, že žiadne zadanie v stope neprišlo od človeka (turnOrigin len „sdk“)
 if 'sdk' in povod and 'human' not in povod: bez_cloveka = True
-open(znacka, 'w').close()                 # raz za sedenie — či už čítal, alebo ho teraz zastavíme
-if citane or bez_cloveka: sys.exit(0)
+if citane or bez_cloveka: _hotove(); sys.exit(0)
+if stav is None:                          # prvé zastavenie v sedení; čas sa ďalším zastavením v okne neposúva
+    import time
+    try: open(znacka, 'w', encoding='utf-8').write(f'zastavené {time.time():.3f}\n')
+    except OSError: pass
 import subprocess; subprocess.run(['bash','-c',f'. {os.environ.get("STROJ_NG","")}/scripts/ng-hook-stopa.sh ng-kontext-straz-zasah'], env=dict(os.environ, CLAUDE_PROJECT_DIR=PD), capture_output=True, timeout=5)
 dovod = ('NG, pravidlo 2: v tomto sedení je to prvý zápis v projekte a zápisník ani pohľad „kde stojíme“ si ešte nečítal. '
          f'Najprv si prečítaj {PD}/NG-zaznamy.md (aspoň riadky k tejto veci) a {PD}/.aigrip/ng/KDE-STOJIME.md, potom zápis zopakuj — '

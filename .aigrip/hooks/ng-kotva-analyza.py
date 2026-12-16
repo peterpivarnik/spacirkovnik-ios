@@ -1552,6 +1552,137 @@ JOURNAL_ZAPIS = ('--vacuum', '--rotate', '--flush', '--relinquish-var', '--smart
 DMESG_ZAPIS = {'--clear', '--read-clear', '--console-off', '--console-on', '--console-level'}
 VYSTUP = {'>', '>>', '>|', '&>', '&>>', '<>', '>&'}
 AZ_SLOVESA = ('create', 'delete', 'update', 'set', 'add', 'remove', 'reset')
+# 9. 12. 2026 (STAVBA 4.2328 a, PS 8. 12., kus Z261208-02e64a): nástroje, ktorými sa v cloude stavia a maže infraštruktúra —
+# zápis zastaví tým istým druhom kroku ako az (K_AZ: jedna odpoveď človeka platí pol hodiny pre az aj pre ne). Pravidlo je
+# zoznam známeho čítania (plánovanie, výpis, kontrola, miestne nastavenie a prihlásenie); všetko ostatné, aj neznámy
+# podpríkaz, zastaví. Cieľ (cloud alebo skúšobná služba na serveri) stráž nerozlišuje — je v súboroch projektu (4.2328, Spor).
+CLOUD_CLI = frozenset({'terraform', 'tofu', 'pulumi', 'aws', 'gcloud', 'kubectl', 'helm'})
+CLOUD_POMOC = frozenset({'--help', '-h', '-help', 'help'})
+# voľby pred podpríkazom, ktoré berú hodnotu ďalším slovom (inak by sa hodnota čítala ako podpríkaz → zastaví, bezpečná strana)
+CLOUD_HODNOTA = {
+    'aws': {'--region', '--profile', '--output', '--endpoint-url', '--query', '--color', '--cli-read-timeout',
+            '--cli-connect-timeout', '--ca-bundle', '--cli-binary-format'},
+    'gcloud': {'--project', '--account', '--configuration', '--format', '--verbosity', '--impersonate-service-account',
+               '--billing-project', '--flags-file', '--flatten', '--trace-token', '--region', '--zone', '--location'},
+    'kubectl': {'-n', '--namespace', '--context', '--kubeconfig', '--cluster', '--user', '-s', '--server', '--token', '--as',
+                '--as-group', '--as-uid', '--request-timeout', '--certificate-authority', '--client-certificate',
+                '--client-key', '--tls-server-name', '-v', '--v', '--log-file', '--cache-dir', '--profile', '--username',
+                '--password', '-l', '--selector', '-o', '--output', '-f', '--filename', '-c', '--container'},
+    'helm': {'-n', '--namespace', '--kube-context', '--kubeconfig', '--registry-config', '--repository-cache',
+             '--repository-config', '--burst-limit', '--kube-apiserver', '--kube-as-user', '--kube-as-group',
+             '--kube-ca-file', '--kube-token', '--kube-tls-server-name', '-o', '--output'},
+    'pulumi': {'-C', '--cwd', '-s', '--stack', '--color', '-v', '--verbose', '--tracing', '--profiling'},
+}
+# test = kontrola (4.2328 a: „prejde plánovanie, výpis a kontrola“); prehrávka 9. 12.: 27 behov u troch ľudí, všetky s plánom
+# alebo náhradným poskytovateľom (mock_provider). Hranica: test s `command = apply` a skutočným poskytovateľom založí a zmaže
+# skutočné zdroje — stráž to z príkazu nevidí (je to v súbore *.tftest.hcl)
+CLOUD_TF_CITA = frozenset({'plan', 'init', 'validate', 'fmt', 'show', 'output', 'graph', 'providers', 'version', 'console',
+                           'get', 'login', 'logout', 'metadata', 'modules', 'test'})
+CLOUD_TF_CITA2 = {'workspace': {'list', 'show', 'select', 'new'}, 'state': {'list', 'show', 'pull'}}
+CLOUD_PULUMI_CITA = frozenset({'preview', 'pre', 'version', 'about', 'whoami', 'login', 'logout', 'logs', 'config', 'plugin',
+                               'convert', 'schema', 'gen-completion', 'completion', 'new', 'org', 'install', 'console'})
+CLOUD_PULUMI_CITA2 = {'stack': {'ls', 'list', 'output', 'history', 'hist', 'export', 'graph', 'select', 'unselect', 'init'},
+                      'env': {'get', 'ls', 'open', 'diff'}, 'policy': {'ls', 'validate-config'}}
+CLOUD_KUBECTL_CITA = frozenset({'get', 'describe', 'logs', 'log', 'explain', 'api-resources', 'api-versions', 'version',
+                                'cluster-info', 'top', 'config', 'diff', 'events', 'wait', 'completion', 'options', 'plugin',
+                                'kustomize', 'port-forward', 'proxy'})
+CLOUD_KUBECTL_CITA2 = {'auth': {'can-i', 'whoami'}, 'rollout': {'status', 'history'}}
+CLOUD_HELM_CITA = frozenset({'list', 'ls', 'status', 'get', 'history', 'hist', 'template', 'lint', 'show', 'inspect', 'search',
+                             'version', 'env', 'pull', 'fetch', 'dependency', 'dep', 'dependencies', 'repo', 'package',
+                             'completion', 'verify', 'create', 'plugin', 'registry', 'diff'})
+CLOUD_AWS_CITA_PRED = ('describe-', 'list-', 'get-', 'head-', 'lookup-', 'batch-get-', 'filter-', 'validate-', 'simulate-')
+CLOUD_AWS_CITA = frozenset({'scan', 'query', 'wait', 'tail', 'login', 'logout', 'ls', 'presign'})
+CLOUD_AWS_SLUZBA_CITA = frozenset({'configure', 'sts', 'sso'})      # miestne nastavenie a dočasné prihlásenie
+CLOUD_GCLOUD_CITA_PRED = ('list-', 'describe-', 'get-', 'print-', 'search-')
+CLOUD_GCLOUD_CITA = frozenset({'list', 'describe', 'read', 'tail', 'info', 'version', 'ls', 'cat', 'du', 'hash'})
+CLOUD_GCLOUD_SKUPINA_CITA = frozenset({'config', 'auth', 'components', 'topic', 'cheat-sheet', 'init', 'info', 'version'})
+# slovesá zápisu, ktoré v gcloud stoja pred menom zdroja — meno „list-…“ za nimi nesmie spraviť z mazania čítanie
+CLOUD_GCLOUD_PISE = re.compile(r'^(create|delete|update|deploy|set|add|remove|reset|start|stop|restart|resize|ssh|scp|import|'
+                               r'patch|apply|enable|disable|run|execute|submit|undelete|cancel|attach|detach|move|copy|'
+                               r'rollback|promote|purge|destroy|unset|upload|replace|rotate|rsync|cp|mv|rm)(-|$)')
+
+
+def cloud_slova(pb, t):
+    """Pozičné slová príkazu cloudového nástroja (bez volieb a hodnôt známych volieb pred nimi)."""
+    hod = CLOUD_HODNOTA.get(pb, ())
+    von = []
+    k = 0
+    while k < len(t):
+        x = t[k]
+        if x == '--':
+            break
+        if x.startswith('-') and len(x) > 1:
+            if x in hod and '=' not in x:
+                k += 1
+        else:
+            von.append(x)
+        k += 1
+    return von
+
+
+def cloud_suchy_beh(t, *hodnoty_ano):
+    """--dry-run (kubectl, helm) — plánovanie bez zmeny; --dry-run=none/false je ostrý beh."""
+    for x in t:
+        if x == '--dry-run':
+            return True
+        if x.startswith('--dry-run='):
+            return x.split('=', 1)[1].lower() in hodnoty_ano
+    return False
+
+
+def cloud_cli_zapis(pb, t):
+    """True = príkaz nástroja z CLOUD_CLI nie je známe čítanie → stráž zastaví (K_AZ). t = slová za menom programu."""
+    if any(x in CLOUD_POMOC for x in t) or t[:1] in (['-version'], ['--version']) or \
+            (pb in ('terraform', 'tofu') and t[:1] == ['-v']):
+        return False
+    poz = cloud_slova(pb, t)
+    if not poz:
+        return False                       # holé meno nástroja alebo len voľby: nápoveda, verzia
+    p0 = poz[0]
+    p1 = poz[1] if len(poz) > 1 else ''
+    if pb in ('terraform', 'tofu'):
+        if p0 in CLOUD_TF_CITA:
+            return False
+        return not (p0 in CLOUD_TF_CITA2 and p1 in CLOUD_TF_CITA2[p0])
+    if pb == 'pulumi':
+        if p0 in CLOUD_PULUMI_CITA or '--preview-only' in t:
+            return False
+        if p0 == 'stack' and p1 == 'tag':
+            return not (len(poz) > 2 and poz[2] in ('ls', 'get'))
+        return not (p0 in CLOUD_PULUMI_CITA2 and p1 in CLOUD_PULUMI_CITA2[p0])
+    if pb == 'kubectl':
+        if p0 in CLOUD_KUBECTL_CITA or cloud_suchy_beh(t, 'client', 'server', 'true'):
+            return False
+        if p0 == 'cp':                     # kopírovanie z kontajnera k sebe je čítanie, do kontajnera zápis
+            return len(poz) < 3 or ':' in poz[-1]
+        return not (p0 in CLOUD_KUBECTL_CITA2 and p1 in CLOUD_KUBECTL_CITA2[p0])
+    if pb == 'helm':
+        return not (p0 in CLOUD_HELM_CITA or cloud_suchy_beh(t, 'client', 'server', 'true'))
+    if pb == 'aws':
+        if p0 in CLOUD_AWS_SLUZBA_CITA or '--generate-cli-skeleton' in t:
+            return False
+        if p0 == 'ec2' and '--dry-run' in t:
+            return False
+        if p0 == 'logs' and p1 in ('start-query', 'stop-query'):
+            return False                   # dotaz do záznamov (Logs Insights) — prehrávka 9. 12.: 11 behov, čítanie
+        if p0 == 'eks' and p1 == 'update-kubeconfig':
+            return False                   # zapíše len miestny ~/.kube/config
+        if p0 == 's3' and p1 in ('cp', 'sync'):
+            return len(poz) < 4 or poz[-1].startswith('s3://') or not poz[-2].startswith('s3://')
+        return not (p1 in CLOUD_AWS_CITA or p1.startswith(CLOUD_AWS_CITA_PRED))
+    if pb == 'gcloud':
+        sl = [x for x in poz if x not in ('alpha', 'beta', 'preview')]
+        if not sl or sl[0] in CLOUD_GCLOUD_SKUPINA_CITA:
+            return False
+        if sl[0] == 'storage' and len(sl) > 1 and sl[1] in ('cp', 'rsync'):
+            return len(sl) < 4 or sl[-1].startswith('gs://') or not sl[-2].startswith('gs://')
+        for k, x in enumerate(sl[1:], 1):
+            if CLOUD_GCLOUD_PISE.match(x):
+                return True
+            if x in CLOUD_GCLOUD_CITA or x.startswith(CLOUD_GCLOUD_CITA_PRED):
+                return False
+        return True
+    return False
 # obaly, ktoré spúšťajú príkaz za voľbami — inak sa cezeň prepašuje neobnoviteľný vnútorný príkaz. Voľby s hodnotou
 # tu sú preto, aby sa hranica vnútorného príkazu našla aj bez „--“ (systemd-run u PS beží s MemoryMax capom „-- <cmd>“;
 # unshare v skúškach sandboxu „-Ur true“; busybox rm … = rm …).
@@ -1772,7 +1903,7 @@ K_SKRIPT = ('skript, ktorý príkaz spúšťa, kotva nedočítala (veľký súbo
 SKRIPT_KANALY = (P_POSTA, P_GH, P_AZ, P_CURL, P_MARKETING, P_VON, P_FORCE, P_PUSH_ZMAZ, P_NASADENIE, P_SKRIPT, P_PUSH, P_PUSH_CUDZI,
                  P_SEDENIE)   # 19. 11. 2026 (4.1172 h): skript, ktorý píše do okna sedenia, ako holý príkaz
 # obal pomenovaný podľa nástroja (def az(*a): subprocess.run(['az', *a])) — volanie az('ad', 'app', 'credential', 'reset', …)
-SKRIPT_CLI_VOLANIE = {'az', 'gh', 'git', 'curl', 'wget', 'scp', 'rsync'}
+SKRIPT_CLI_VOLANIE = {'az', 'gh', 'git', 'curl', 'wget', 'scp', 'rsync'} | CLOUD_CLI   # cloudové nástroje: 4.2328 a
 # zoznam argumentov, ktorý sa začína menom nástroja (['az', 'ad', …], ['git', 'push', '--force'])
 SKRIPT_CLI_ZOZNAM = SKRIPT_CLI_VOLANIE | {'http', 'https', 'sendmail', 'msmtp', 'swaks', 'mail', 'mailx', 'vercel', 'netlify',
                                           'firebase', 'bash', 'sh', 'python3', 'python', 'node'}
@@ -13786,8 +13917,103 @@ def kod_bez_retazcov(kod, jazyk):
 KOD_POSTA_SAMA = re.compile(r'Send-MailMessage\b(?=[\s\S]{0,400}?-(?:To|Cc|Bcc|SmtpServer)\b)', re.I)
 
 
+# KSMTP (30. 11. 2026, fronta od 13. 10.): skript, ktorý posiela mail sám priamo poštovému serveru — vlastné spojenie
+# cez sieť (node net/tls, python socket/ssl, bash /dev/tcp, openssl s_client, nc, socat) a príkazy SMTP „MAIL FROM“
+# a „RCPT TO“ — nemal poštové volanie ani značku siete z KOD_SIET, takže ho kotva pustila (produkt-dailychecks
+# work/_api/cold-send.cjs posiela pozvánky cez tls.connect + MAIL FROM/RCPT TO) a pravidlo „odoslanie mailu = otázka
+# a slová človeka“ tu nedržalo. Odoslanie je, keď je v tom istom kóde spojenie AKO KÓD (po vyprázdnení reťazcov
+# a komentárov — návod ani katalóg nie sú; v shelli bez riadkov komentára, cesta /dev/tcp býva v úvodzovkách) a zároveň
+# oba príkazy SMTP; tie sú v kóde vždy v reťazci, preto sa hľadajú v celom texte. Skript z disku prichádza bez
+# komentárov a popisu (skript_kod), takže príkazy SMTP v komentári či docstringu sa nerátajú. Kanál je ten istý ako pri
+# ostatnom odoslaní mailu (aj výnimka „pošli“ s # potvrdené). Meranie 28. 11. (~/ng-dielna/ksmtp-1128): za 14 dní
+# 0 použití, za 60 dní len cold-send (8 použití u jednej kolegyne). KSMTP = False vráti správanie.
+KSMTP = True
+KSMTP_PRIKAZY = (re.compile(r'\bMAIL\s+FROM\b', re.I), re.compile(r'\bRCPT\s+TO\b', re.I))
+KSMTP_SIET = {
+    'js': re.compile(r'\b(?:net|tls)\s*\.\s*(?:connect|createConnection)\s*\(|\bnew\s+(?:net\s*\.\s*)?Socket\s*\('
+                     r'|\btls\s*\.\s*connect\b'),
+    'py': re.compile(r'\bsocket\s*\.\s*(?:create_connection|socket)\s*\(|\bcreate_connection\s*\(|\bwrap_socket\s*\('
+                     r'|\bopen_connection\s*\('),
+}
+# node: modul net/tls načítaný pod iným menom (const t = require('node:tls'); t.connect(…), const {connect} = …)
+KSMTP_JS_MODUL = re.compile(r'''\b(?:require|import)\s*\(\s*['"`](?:node:)?(?:net|tls)['"`]\s*\)'''
+                            r'''|\bfrom\s*['"](?:node:)?(?:net|tls)['"]''')
+KSMTP_JS_VOLANIE = re.compile(r'(?:\.\s*|\b)(?:connect|createConnection)\s*\(|\bnew\s+[\w$.]*Socket\s*\(')
+KSMTP_SIET_SH = re.compile(r'/dev/(?:tcp|udp)/|\bopenssl\s+s_client\b'
+                           r'|(?:^|[\s|;&(`])(?:nc|ncat|netcat|socat|telnet)(?=[\s;|&)`]|$)', re.M)
+_KSMTP_HEREDOC = re.compile(r'''(?<!<)<<(?!<)-?[ \t]*(['"]?)([A-Za-z_][\w-]*)\1''')
+
+
+def _ksmtp_sh_kod(kd):
+    """KSMTP: text shellu bez toho, čo je údaj — riadky komentára, telá heredocov, text v apostrofoch a v úvodzovkách
+    (okrem cesty "/dev/tcp/…", ktorá v úvodzovkách býva cieľom presmerovania). Zlomy riadkov ostanú."""
+    riadky = kd.split('\n')
+    von, konce = [], []
+    for r in riadky:
+        if konce:
+            if r.strip() == konce[0] or (r.lstrip('\t') == konce[0]):
+                konce.pop(0)
+            von.append('')
+            continue
+        if re.match(r'[ \t]*#', r):
+            von.append('')
+            continue
+        von.append(r)
+        konce.extend(m.group(2) for m in _KSMTP_HEREDOC.finditer(r))
+    t = '\n'.join(von)
+    n, i, o = len(t), 0, []
+    while i < n:                    # jedným prechodom zľava: apostrof v úvodzovkách a úvodzovka v apostrofoch sú text
+        c = t[i]
+        if c == '\\':
+            o.append(t[i:i + 2])
+            i += 2
+            continue
+        if c == "'":
+            j = t.find("'", i + 1)
+            j = n if j < 0 else j + 1
+        elif c == '"':
+            j = i + 1
+            while j < n and t[j] != '"':
+                j += 2 if t[j] == '\\' else 1
+            j = min(j + 1, n)
+            if t.startswith(('/dev/tcp/', '/dev/udp/'), i + 1):
+                o.append(t[i:j])
+                i = j
+                continue
+        else:
+            o.append(c)
+            i += 1
+            continue
+        o.append(re.sub(r'[^\n]', ' ', t[i:j]))
+        i = j
+    return ''.join(o)
+
+
+def kod_smtp_sam(kd, jazyk):
+    """KSMTP: kód posiela mail sám priamo poštovému serveru — spojenie cez sieť ako kód a oba príkazy SMTP."""
+    if not KSMTP or not all(v.search(kd) for v in KSMTP_PRIKAZY):
+        return False
+    if jazyk in ('sh', 'iny'):
+        return bool(KSMTP_SIET_SH.search(_ksmtp_sh_kod(kd)))
+    vzor = KSMTP_SIET.get(jazyk)
+    if vzor is None:
+        return False
+    try:
+        bez = kod_bez_retazcov(kd, jazyk)
+    except (RecursionError, ValueError, IndexError, KeyError, TypeError, re.error):
+        return True
+    if vzor.search(bez):
+        return True
+    if jazyk == 'js' and KSMTP_JS_VOLANIE.search(bez):
+        return any(re.match(r'require|import|from', bez[m.start():]) for m in KSMTP_JS_MODUL.finditer(kd))
+    return False
+
+
 def kod_posta_sama(kd, jazyk):
-    """Volanie, ktoré poštu odošle samo, bez značky siete (cmdlet Send-MailMessage s adresátom alebo serverom)."""
+    """Volanie, ktoré poštu odošle samo, bez značky siete (cmdlet Send-MailMessage s adresátom alebo serverom;
+    KSMTP: vlastné spojenie na poštový server s príkazmi SMTP)."""
+    if kod_smtp_sam(kd, jazyk):
+        return True
     if not KOD_POSTA_SAMA.search(kd):
         return False
     try:
@@ -15957,7 +16183,9 @@ class Rozbor:
                 if metoda_nejasna(met) or met.lower() in ('put', 'patch', 'delete') or \
                         (met.lower() == 'post' and not (url and AZ_POST_CITA.match(url))):
                     self.kanal(P_AZ, K_AZ)
-        rura_extra = list(self.rura_ciele(pred, ctx)) if xargs and cmd.rura else []
+        if pb in CLOUD_CLI and cloud_cli_zapis(pb, t):   # 4.2328 a: terraform, tofu, pulumi, aws, gcloud, kubectl, helm
+            self.kanal(P_AZ, K_AZ)
+        rura_extra =list(self.rura_ciele(pred, ctx)) if xargs and cmd.rura else []
         # vstup, ktorý xargs/parallel privedie klientovi, sa nedá prečítať (zoznam v súbore `xargs -a`, rúra z cat …):
         # adresa odoslania môže byť v ňom (nezávislý beh 10. 10.) — pri -I/--replace len tam, kde je náhradný znak
         # KOTX (10. 11.): tretí člen — slová z echo/printf s neznámou časťou (adresa v premennej), posúdi ich cudzia_adresa
@@ -19886,6 +20114,8 @@ class Rozbor:
             st['rodicia'].append(rp)
             try:
                 if jaz == 'sh':
+                    if kod_smtp_sam(kod, 'sh'):         # KSMTP: /dev/tcp, openssl s_client, nc … + MAIL FROM a RCPT TO
+                        sub.kanal(P_POSTA, K_POSTA)
                     cm = parsuj(kod)
                     if KPOML8 and not zdroj:
                         sub.fpoz, sub.fpoz_kon = sh_fun_poz(cm)
@@ -22294,6 +22524,11 @@ def rozober(cmd, cwd, domov):
                                      or SEDENIE_WS_WEB.search(_tx)):
             r.kanal(P_SEDENIE, K_SEDENIE)
             break
+    # KSMTP (30. 11. 2026): príkaz shellu sám otvorí spojenie na poštový server a pošle doň príkazy SMTP (printf 'MAIL
+    # FROM…RCPT TO…' | openssl s_client …, exec 3<>/dev/tcp/…, bash -c '…') — ten istý kanál ako ostatné odoslanie mailu
+    for _tx in (r.skript_stav.get('texty') or [None])[:1]:      # len text príkazu, nie prečítané skripty
+        if isinstance(_tx, str) and kod_smtp_sam(_tx, 'sh'):
+            r.kanal(P_POSTA, K_POSTA)
     # 29. 9.: príznak viac-kanalov — príkaz má viac neobnoviteľných kanálov než ten, ktorý menuje druhý riadok; kotva ho
     # môže poslať overeniu potvrdenia (ng-kotva-over.py, 6. argument), aby výnimka pre nasadenie neplatila
     if len(r.kanaly) > 1:

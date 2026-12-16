@@ -328,6 +328,13 @@ nudzove() {
     k="zápis na GitHub cez API (issue, PR, release, repo)"
   fi
   printf '%s' "$c" | grep -Eq "${B}az [a-z-]+ ([a-z-]+ )*(create|delete|update|set|add|remove|reset)( |$)" && k="zásah do účtov alebo cloudu (az)"
+  # 9. 12. 2026 (4.2328 a): cloudové nástroje — núdzovo hlavné zápisy (presné pravidlo je v rozbore, cloud_cli_zapis)
+  printf '%s' "$c" | grep -Eq -e "${B}([^[:space:];&|]*/)?(terraform|tofu)( -chdir=[^[:space:]]+)? (apply|destroy|import|taint|untaint|force-unlock|refresh|state (rm|mv|push|replace-provider)|workspace delete)( |\$)" \
+       -e "${B}([^[:space:];&|]*/)?pulumi [^;&|]*(up|update|destroy|refresh|import|cancel|watch)( |\$)" \
+       -e "${B}([^[:space:];&|]*/)?(kubectl [^;&|]*(apply|delete|create|patch|replace|scale|exec|edit|run|set|label|annotate|drain|cordon|taint|attach|debug|autoscale|expose)|helm [^;&|]*(install|upgrade|uninstall|delete|rollback|push))( |\$)" \
+       -e "${B}([^[:space:];&|]*/)?aws [a-z0-9-]+ (delete|create|put|update|terminate|run|start|stop|invoke|rm|rb|mv|deploy|modify|attach|detach)[a-z0-9-]*( |\$)" \
+       -e "${B}([^[:space:];&|]*/)?gcloud [^;&|]*(delete|create|deploy|update|ssh)( |\$)" \
+    && k="zásah do účtov alebo cloudu (az)"
   # 19. 11. 2026 (PS 4.1172 h): písanie do okna sedenia za človeka — núdzovo prísnejšie než rozbor (každý cieľ tmux)
   printf '%s' "$c" | grep -Eq -e "${B}tmux[[:space:]][^;&|]*(send|paste)|${B}screen[[:space:]][^;&|]*stuff|/run/aig-workspace/.*api/(poslat|hlas-akcia)|api/(poslat|hlas-akcia).*/run/aig-workspace/|gr8it\\.cloud/[^[:space:]]*api/(poslat|hlas-akcia)" \
     && k="písanie do okna sedenia za človeka (tmux, workspace alebo ťuk hlasového asistenta)"
@@ -630,10 +637,17 @@ fi
 TUK=""
 # 20. 11. 2026 (STAVBA 4.1494 a, bod 3; mení 4.1172 b): aj pomenované nasadenie na server (skript zo zoznamu NASADENIA
 # v ng-tuk.py, doslovne `bash <skript> --naostro`) — karta len pri zastavení sudo/služby, karta mailu len pri pošte.
+# 24. 11. 2026 (PS „4.2136 (a)“, AMP-R261124-a32be4): hotový koncept (graph_mail_karta.py) — rozbor v ňom vidí zápis cez API
+# aj odoslanie; kartu dostane len presne tento nástroj s pevným odtlačkom (ng-tuk.py), iný skript s tým menom nie.
+KANAL_KARTY="$kanal"
 case "$kanal" in
+  "zápis do cudzieho systému cez API (v skripte graph_mail_karta.py)"|"zápis do cudzieho systému cez API (v skripte graph_mail_karta.py) a zároveň odoslanie mailu alebo správy")
+    KANAL_KARTY="odoslanie mailu alebo správy" ;;
+esac
+case "$KANAL_KARTY" in
   "odoslanie mailu alebo správy"*|"systémová služba alebo sudo"*)
-    case "$kanal" in *" a zároveň "*) ;; *)
-      NG_TUK_KANAL=posta; case "$kanal" in "systémová služba alebo sudo"*) NG_TUK_KANAL=sudo ;; esac; export NG_TUK_KANAL
+    case "$KANAL_KARTY" in *" a zároveň "*) ;; *)
+      NG_TUK_KANAL=posta; case "$KANAL_KARTY" in "systémová služba alebo sudo"*) NG_TUK_KANAL=sudo ;; esac; export NG_TUK_KANAL
       TUKS="$TU/ng-tuk.py"; [ -f "$TUKS" ] || TUKS="$TU/../scripts/ng-tuk.py"; [ -f "$TUKS" ] || TUKS=/opt/aigrip-ng/scripts/ng-tuk.py
       [ -f "$TUKS" ] && TUK=$(printf '%s' "$CMD" | s_limitom 10 python3 -I "$TUKS" kotva "$STOPA" "$CWD" "$DOMOV" "$PODAGENT" 2>/dev/null | head -1) ;;
     esac ;;
